@@ -82,7 +82,8 @@
       role: item.role === 'user' ? 'user' : 'assistant',
       content: String(item.text).slice(0, 30000),
       mode: item.mode === 'app' ? 'app' : 'doubt',
-      has_image: !!item.hasImage
+      has_image: !!item.hasImage,
+      image_path: item.imagePath || null
     });
     if (result.error) throw result.error;
     const updated = await db.from('ai_doctor_chats')
@@ -119,6 +120,28 @@
     }
   }
 
+  async function saveAIAgentImageExchange(prompt, imagePath, imageUrl) {
+    if (!user || !user.id) throw new Error('Image chat save करने के लिए login करें।');
+    const mode = aiAgentMode === 'app' ? 'app' : 'doubt';
+    await ensureAIAgentChat(prompt, mode);
+    const userItem = { role:'user', text:String(prompt || ''), mode };
+    aiAgentHistory.push(userItem);
+    await saveAIAgentMessage(userItem);
+    const assistantItem = {
+      role:'assistant',
+      text:'🎨 आपकी study image तैयार है! नीचे poster / mind map खोल सकते हो।',
+      mode,
+      imagePath:String(imagePath || ''),
+      imageUrl:String(imageUrl || '')
+    };
+    aiAgentHistory.push(assistantItem);
+    await saveAIAgentMessage(assistantItem);
+    document.getElementById('ai-output')?.classList.remove('hidden');
+    renderAIAgentHistory(false);
+    renderAIAgentChatList();
+    await loadAIAgentChats();
+  }
+
   async function openAIAgentChat(id) {
     if (aiAgentBusy) {
       toast('पहले चल रही AI reply पूरी होने दें।', false);
@@ -132,22 +155,33 @@
       if (chatResult.error) throw chatResult.error;
       if (!chatResult.data) throw new Error('यह chat नहीं मिली।');
       const messagesResult = await db.from('ai_doctor_messages')
-        .select('id,role,content,mode,has_image,created_at')
+        .select('id,role,content,mode,has_image,image_path,created_at')
         .eq('chat_id', id).eq('user_id', user.id)
         .order('created_at', {ascending:false}).limit(120);
       if (messagesResult.error) throw messagesResult.error;
 
       aiAgentChatId = chatResult.data.id;
       aiAgentChatTitle = chatResult.data.title || 'New chat';
-      aiAgentHistory = (messagesResult.data || []).reverse().map(function (message) {
+      aiAgentHistory = await Promise.all((messagesResult.data || []).reverse().map(async function (message) {
+        let imageUrl = null;
+        if (message.image_path) {
+          try {
+            const signed = await db.storage.from('ai-generated-images').createSignedUrl(message.image_path, 604800);
+            imageUrl = signed.data?.signedUrl || null;
+          } catch (error) {
+            console.warn('AI generated image preview could not be refreshed:', error?.message || error);
+          }
+        }
         return {
           role: message.role,
-          text: String(message.content || '') + (message.has_image ? '\n📷 [इस पुराने message में image attach थी; image file save नहीं की गई थी।]' : ''),
+          text: String(message.content || '') + (message.has_image && !message.image_path ? '\n📷 [इस पुराने message में image attach थी; image file save नहीं की गई थी।]' : ''),
           mode: message.mode || chatResult.data.mode || 'doubt',
           hasImage: !!message.has_image,
+          imagePath: message.image_path || null,
+          imageUrl,
           at: new Date(message.created_at).getTime()
         };
-      });
+      }));
       if (typeof setAIAgentMode === 'function') setAIAgentMode(chatResult.data.mode || 'doubt');
       document.getElementById('ai-output')?.classList.remove('hidden');
       renderAIAgentHistory(false);
@@ -236,6 +270,7 @@
 
   window.startNewAIAgentChat = startNewAIAgentChat;
   window.openAIAgentChat = openAIAgentChat;
+  window.saveAIAgentImageExchange = saveAIAgentImageExchange;
   window.deleteAIAgentChat = deleteAIAgentChat;
   window.loadAIAgentChats = loadAIAgentChats;
   window.clearAIAgentChat = startNewAIAgentChat;
