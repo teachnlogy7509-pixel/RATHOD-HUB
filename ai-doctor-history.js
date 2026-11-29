@@ -99,6 +99,13 @@
     const title = chat && chat.title ? chat.title : 'this chat';
     if (!confirm('“' + title + '” को permanently delete करना है? इस chat के सभी messages भी हट जाएंगे। यह वापस नहीं आएगी।')) return;
     try {
+      const imageRows = await db.from('ai_doctor_messages').select('image_path').eq('chat_id', id).eq('user_id', user.id);
+      if (imageRows.error) throw imageRows.error;
+      const imagePaths = (imageRows.data || []).map(function (row) { return row.image_path; }).filter(Boolean);
+      if (imagePaths.length) {
+        const removedImages = await db.storage.from('ai-generated-images').remove(imagePaths);
+        if (removedImages.error) console.warn('AI image files could not all be removed with chat:', removedImages.error.message);
+      }
       const messages = await db.from('ai_doctor_messages').delete().eq('chat_id', id).eq('user_id', user.id);
       if (messages.error) throw messages.error;
       const deleted = await db.from('ai_doctor_chats').delete().eq('id', id).eq('user_id', user.id).select('id');
